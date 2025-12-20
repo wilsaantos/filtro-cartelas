@@ -3,6 +3,8 @@ from tkinter import ttk, filedialog, messagebox, scrolledtext
 import os
 import threading
 import time
+import random
+import math
 
 # Cores da bandeira do Brasil - Tema moderno
 CORES = {
@@ -39,6 +41,7 @@ class FiltroCartelas:
         self.incluir_numeros = set()
         self.excluir_numeros = set()
         self.modo_filtro = tk.StringVar(value="fotografia")  # Modo de filtro
+        self.embaralhamento_ativo = False  # Flag para embaralhamento
         
         self.criar_interface()
     
@@ -210,7 +213,13 @@ class FiltroCartelas:
         ttk.Label(frame_numeros, text="❌ Excluir (não deve conter):",
             font=('Segoe UI', 9, 'bold'), foreground=CORES['azul']).grid(row=2, column=0, sticky=tk.W, pady=(10,5))
         self.frame_excluir = ttk.Frame(frame_numeros)
-        self.frame_excluir.grid(row=3, column=0, pady=(5,0), sticky=(tk.W, tk.E))
+        self.frame_excluir.grid(row=3, column=0, pady=(5,15), sticky=(tk.W, tk.E))
+        
+        # Números resultado
+        ttk.Label(frame_numeros, text="📊 Resultado:",
+            font=('Segoe UI', 9, 'bold'), foreground=CORES['amarelo']).grid(row=4, column=0, sticky=tk.W, pady=(10,5))
+        self.frame_resultado = ttk.Frame(frame_numeros)
+        self.frame_resultado.grid(row=5, column=0, pady=(5,0), sticky=(tk.W, tk.E))
         
         # Criar checkboxes
         self.criar_checkboxes()
@@ -225,7 +234,9 @@ class FiltroCartelas:
         self.btn_aplicar = ttk.Button(frame_botoes, text="✓ Aplicar Filtro", command=self.aplicar_filtro, state="disabled", style='Action.TButton')
         self.btn_aplicar.pack(side=tk.LEFT, padx=(0,8))
         
-        ttk.Button(frame_botoes, text="↺ Limpar Seleção", command=self.limpar_selecao, style='TButton').pack(side=tk.LEFT, padx=(0,15))
+        ttk.Button(frame_botoes, text="↺ Limpar Seleção", command=self.limpar_selecao, style='TButton').pack(side=tk.LEFT, padx=(0,8))
+        
+        ttk.Button(frame_botoes, text="🎲 Embaralhar", command=self.abrir_embaralhamento, style='TButton').pack(side=tk.LEFT, padx=(0,15))
         
         # Radio buttons para modo de filtro
         frame_modo = ttk.Frame(frame_botoes)
@@ -269,6 +280,7 @@ class FiltroCartelas:
     def criar_checkboxes(self):
         self.vars_incluir = {}
         self.vars_excluir = {}
+        self.vars_resultado = {}
         
         # Checkboxes para incluir (5x5)
         for i in range(1, 26):
@@ -286,6 +298,16 @@ class FiltroCartelas:
             var = tk.BooleanVar()
             self.vars_excluir[num] = var
             cb = ttk.Checkbutton(self.frame_excluir, text=num, variable=var)
+            row = (i - 1) // 5
+            col = (i - 1) % 5
+            cb.grid(row=row, column=col, padx=10, pady=4, sticky=tk.W)
+        
+        # Checkboxes para resultado (5x5)
+        for i in range(1, 26):
+            num = f"{i:02d}"
+            var = tk.BooleanVar()
+            self.vars_resultado[num] = var
+            cb = ttk.Checkbutton(self.frame_resultado, text=num, variable=var)
             row = (i - 1) // 5
             col = (i - 1) % 5
             cb.grid(row=row, column=col, padx=10, pady=4, sticky=tk.W)
@@ -469,13 +491,10 @@ class FiltroCartelas:
             self.cartelas_filtradas = []
             self.btn_aplicar.config(state="disabled")
             
-            # Atualizar interface
-            self.label_arquivo.config(text=f"Base: {len(self.cartelas_base)} cartelas (removidas: {removidas})")
-            self.texto_resultado.delete(1.0, tk.END)
-            self.texto_resultado.insert(tk.END, f"✅ {removidas} cartelas removidas com sucesso!\n\n📊 Base atual: {len(self.cartelas_base)} cartelas")
-            self.label_resultado.config(text=f"Base atual: {len(self.cartelas_base)} cartelas")
-            
-            messagebox.showinfo("Sucesso", f"{removidas} cartelas removidas!\nBase atual: {len(self.cartelas_base)} cartelas")
+            # Atualizar visualização no campo de texto
+            self.texto_entrada.delete(1.0, tk.END)
+            for cartela in self.cartelas_base:
+                self.texto_entrada.insert(tk.END, " ".join(cartela) + "\n")
     
     def salvar_resultado(self):
         if not self.cartelas_base:
@@ -494,7 +513,8 @@ class FiltroCartelas:
                     for cartela in self.cartelas_base:
                         f.write(" ".join(cartela) + "\n")
                 
-                messagebox.showinfo("Sucesso", f"Base salva: {len(self.cartelas_base)} cartelas\nArquivo: {os.path.basename(arquivo)}")
+                status_embaralhamento = " (embaralhado)" if self.embaralhamento_ativo else ""
+                messagebox.showinfo("Sucesso", f"Base salva: {len(self.cartelas_base)} cartelas{status_embaralhamento}\nArquivo: {os.path.basename(arquivo)}")
                 
             except Exception as e:
                 messagebox.showerror("Erro", f"Erro ao salvar arquivo: {str(e)}")
@@ -504,6 +524,8 @@ class FiltroCartelas:
             var.set(False)
         for var in self.vars_excluir.values():
             var.set(False)
+        for var in self.vars_resultado.values():
+            var.set(False)
         self.limpar_resultados()
     
     def limpar_resultados(self):
@@ -512,6 +534,154 @@ class FiltroCartelas:
         self.label_resultado.config(text=f"Base atual: {len(self.cartelas_base)} cartelas" if self.cartelas_base else "0 cartelas na base")
         self.texto_resultado.delete(1.0, tk.END)
         self.label_status.config(text="")
+    
+    def abrir_embaralhamento(self):
+        if not self.cartelas_base:
+            messagebox.showwarning("Aviso", "Carregue dados primeiro!")
+            return
+        
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Embaralhar Cartelas")
+        dialog.geometry("400x250")
+        dialog.configure(bg=CORES['branco'])
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        frame = ttk.Frame(dialog, padding="20")
+        frame.pack(fill=tk.BOTH, expand=True)
+        
+        ttk.Label(frame, text="🎲 Configuração de Embaralhamento", font=('Segoe UI', 11, 'bold'), foreground=CORES['azul']).pack(pady=(0,20))
+        
+        ttk.Label(frame, text="Quantidade de Grupos:").pack(anchor=tk.W, pady=(0,5))
+        entry_grupos = ttk.Entry(frame, width=20)
+        entry_grupos.pack(pady=(0,15))
+        
+        ttk.Label(frame, text="Quantidade de Linhas por Grupo:").pack(anchor=tk.W, pady=(0,5))
+        entry_linhas = ttk.Entry(frame, width=20)
+        entry_linhas.pack(pady=(0,20))
+        
+        def confirmar():
+            try:
+                grupos = int(entry_grupos.get())
+                linhas_por_grupo = int(entry_linhas.get())
+                
+                if grupos <= 0 or linhas_por_grupo <= 0:
+                    messagebox.showerror("Erro", "Os valores devem ser maiores que zero!")
+                    return
+                
+                total_necessario = grupos * linhas_por_grupo
+                if total_necessario > len(self.cartelas_base):
+                    messagebox.showerror("Erro", f"Total necessário ({total_necessario}) excede cartelas disponíveis ({len(self.cartelas_base)})!")
+                    return
+                
+                self.grupos_embaralhamento = grupos
+                self.linhas_por_grupo = linhas_por_grupo
+                
+                # Aplicar embaralhamento imediatamente na base
+                self.cartelas_base = self.aplicar_embaralhamento(self.cartelas_base)
+                self.embaralhamento_ativo = True
+                
+                # Atualizar visualização no campo de texto
+                self.texto_entrada.delete(1.0, tk.END)
+                for cartela in self.cartelas_base:
+                    self.texto_entrada.insert(tk.END, " ".join(cartela) + "\n")
+                
+                messagebox.showinfo("Sucesso", f"Embaralhamento aplicado!\n{grupos} grupos x {linhas_por_grupo} linhas")
+                dialog.destroy()
+                
+            except ValueError:
+                messagebox.showerror("Erro", "Digite valores numéricos válidos!")
+        
+        frame_botoes = ttk.Frame(frame)
+        frame_botoes.pack(pady=(10,0))
+        
+        ttk.Button(frame_botoes, text="✓ Confirmar", command=confirmar, style='Action.TButton').pack(side=tk.LEFT, padx=(0,10))
+        ttk.Button(frame_botoes, text="✗ Cancelar", command=dialog.destroy, style='TButton').pack(side=tk.LEFT)
+    
+    def aplicar_embaralhamento(self, cartelas):
+        grupos = self.grupos_embaralhamento
+        linhas_por_grupo = self.linhas_por_grupo
+        total_usar = grupos * linhas_por_grupo
+        
+        cartelas_usar = cartelas[:total_usar]
+        cartelas_restantes = cartelas[total_usar:]
+        
+        # ETAPA 1: Quantificar cartelas por número inicial
+        cartelas_por_inicio = {}
+        for cartela in cartelas_usar:
+            primeiro_num = cartela[0]
+            if primeiro_num not in cartelas_por_inicio:
+                cartelas_por_inicio[primeiro_num] = []
+            cartelas_por_inicio[primeiro_num].append(cartela)
+        
+        # Embaralhar cada categoria
+        for categoria in cartelas_por_inicio.values():
+            random.shuffle(categoria)
+        
+        # ETAPA 2: Distribuição proporcional entre grupos (compensação de cima para baixo)
+        grupos_cartelas = [[] for _ in range(grupos)]
+        
+        # Ordenar números iniciais do maior para o menor para compensação
+        numeros_ordenados = sorted(cartelas_por_inicio.keys(), reverse=True)
+        
+        # Distribuir começando pelos números mais altos
+        for num_inicial in numeros_ordenados:
+            lista_cartelas = cartelas_por_inicio[num_inicial]
+            qtd_total = len(lista_cartelas)
+            por_grupo = qtd_total // grupos
+            resto = qtd_total % grupos
+            
+            idx_cartela = 0
+            for i in range(grupos):
+                # Grupos com resto recebem +1 cartela
+                qtd_para_grupo = por_grupo + (1 if i < resto else 0)
+                
+                for _ in range(qtd_para_grupo):
+                    if idx_cartela < len(lista_cartelas):
+                        grupos_cartelas[i].append(lista_cartelas[idx_cartela])
+                        idx_cartela += 1
+        
+        # ETAPA 3: Eliminar sequências dentro de cada grupo
+        resultado = []
+        for grupo_cartelas in grupos_cartelas:
+            if not grupo_cartelas:
+                continue
+                
+            # Separar por número inicial dentro do grupo
+            grupo_por_inicio = {}
+            for cartela in grupo_cartelas:
+                num = cartela[0]
+                if num not in grupo_por_inicio:
+                    grupo_por_inicio[num] = []
+                grupo_por_inicio[num].append(cartela)
+            
+            # Criar sequência intercalada
+            grupo_final = []
+            ultimo_numero = None
+            
+            while any(grupo_por_inicio.values()):
+                # Tentar números diferentes do último
+                opcoes = [num for num, lista in grupo_por_inicio.items() 
+                         if lista and num != ultimo_numero]
+                
+                # Se não tem opções diferentes, usar qualquer disponível
+                if not opcoes:
+                    opcoes = [num for num, lista in grupo_por_inicio.items() if lista]
+                
+                if opcoes:
+                    numero_escolhido = random.choice(opcoes)
+                    cartela = grupo_por_inicio[numero_escolhido].pop(0)
+                    grupo_final.append(cartela)
+                    ultimo_numero = numero_escolhido
+                else:
+                    break
+            
+            resultado.extend(grupo_final)
+        
+        # Adicionar cartelas restantes
+        resultado.extend(cartelas_restantes)
+        
+        return resultado
 
 if __name__ == "__main__":
     root = tk.Tk()
