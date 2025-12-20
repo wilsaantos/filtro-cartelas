@@ -234,6 +234,9 @@ class FiltroCartelas:
         self.btn_aplicar = ttk.Button(frame_botoes, text="✓ Aplicar Filtro", command=self.aplicar_filtro, state="disabled", style='Action.TButton')
         self.btn_aplicar.pack(side=tk.LEFT, padx=(0,8))
         
+        self.btn_filtrar_resultado = ttk.Button(frame_botoes, text="🎯 Aplicar Filtros com Resultados", command=self.filtrar_com_resultado, style='Action.TButton')
+        self.btn_filtrar_resultado.pack(side=tk.LEFT, padx=(0,8))
+        
         ttk.Button(frame_botoes, text="↺ Limpar Seleção", command=self.limpar_selecao, style='TButton').pack(side=tk.LEFT, padx=(0,8))
         
         ttk.Button(frame_botoes, text="🎲 Embaralhar", command=self.abrir_embaralhamento, style='TButton').pack(side=tk.LEFT, padx=(0,15))
@@ -528,7 +531,68 @@ class FiltroCartelas:
             var.set(False)
         self.limpar_resultados()
     
-    def limpar_resultados(self):
+    def filtrar_com_resultado(self):
+        if not self.cartelas_base:
+            messagebox.showwarning("Aviso", "Carregue dados primeiro!")
+            return
+        
+        # Obter números selecionados no resultado
+        resultado_numeros = {num for num, var in self.vars_resultado.items() if var.get()}
+        
+        if len(resultado_numeros) != 15:
+            messagebox.showwarning("Aviso", f"Selecione exatamente 15 números no Resultado! (Selecionados: {len(resultado_numeros)})")
+            return
+        
+        # Obter filtros de incluir e excluir
+        self.incluir_numeros = {num for num, var in self.vars_incluir.items() if var.get()}
+        self.excluir_numeros = {num for num, var in self.vars_excluir.items() if var.get()}
+        
+        # Iniciar processamento
+        self.btn_filtrar_resultado.config(state="disabled", text="Filtrando...")
+        self.btn_aplicar.config(state="disabled")
+        self.label_status.config(text="🔄 Processando filtro com resultado...")
+        self.root.update()
+        
+        # Filtrar cartelas
+        self.cartelas_filtradas = []
+        total = len(self.cartelas_base)
+        modo = self.modo_filtro.get()
+        
+        for i, cartela in enumerate(self.cartelas_base):
+            cartela_set = set(cartela)
+            
+            # Verificar se a cartela contém exatamente os 15 números do resultado
+            if cartela_set == resultado_numeros:
+                # Aplicar filtros adicionais se definidos
+                if self.incluir_numeros or self.excluir_numeros:
+                    match_fotografia = self._verifica_filtro(cartela_set, self.incluir_numeros, self.excluir_numeros)
+                    
+                    if modo == "fotografia":
+                        if match_fotografia:
+                            self.cartelas_filtradas.append(cartela)
+                    else:  # Modo Foto e Negativo
+                        match_negativo = self._verifica_filtro(cartela_set, self.excluir_numeros, self.incluir_numeros)
+                        if match_fotografia or match_negativo:
+                            self.cartelas_filtradas.append(cartela)
+                else:
+                    # Sem filtros adicionais, remover cartela que é igual ao resultado
+                    self.cartelas_filtradas.append(cartela)
+            
+            # Atualizar progresso
+            if i % 50 == 0:
+                progresso = int((i / total) * 100)
+                self.label_status.config(text=f"🔄 {progresso}%")
+                self.root.update()
+        
+        # Finalizar
+        self.btn_filtrar_resultado.config(state="normal", text="🎯 Aplicar Filtros com Resultados")
+        if self.cartelas_filtradas:
+            self.btn_aplicar.config(state="normal")
+        self.label_status.config(text="✅ Filtro com resultado concluído!")
+        self.mostrar_resultados()
+        
+        # Limpar status após 2 segundos
+        self.root.after(2000, lambda: self.label_status.config(text=""))
         self.cartelas_filtradas = []
         self.btn_aplicar.config(state="disabled")
         self.label_resultado.config(text=f"Base atual: {len(self.cartelas_base)} cartelas" if self.cartelas_base else "0 cartelas na base")
